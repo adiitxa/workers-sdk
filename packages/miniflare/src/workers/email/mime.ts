@@ -521,6 +521,30 @@ export function buildReplyFromMessageBuilder(
 	if (customHeaders.has("received")) {
 		throw new Error("invalid headers set");
 	}
+
+	const incomingMessageId = incomingMessage.messageId;
+	if (incomingMessageId === undefined) {
+		throw new Error("Original email has no Message-ID");
+	}
+
+	const providedInReplyTo = customHeaders.get("in-reply-to");
+	if (providedInReplyTo !== null && providedInReplyTo !== incomingMessageId) {
+		throw new Error("In-Reply-To does not match original Message-ID");
+	}
+
+	const incomingReferences = incomingMessage.references ?? "";
+	const providedReferences = customHeaders.get("references");
+
+	if (
+		providedReferences !== null &&
+		!(
+			providedReferences.includes(incomingMessageId) &&
+			providedReferences.includes(incomingReferences)
+		)
+	) {
+		throw new Error("provided References header is invalid");
+	}
+
 	for (const name of Array.from(customHeaders.keys())) {
 		if (
 			isManagedEmailHeaderName(name) ||
@@ -531,10 +555,6 @@ export function buildReplyFromMessageBuilder(
 		}
 	}
 
-	const incomingMessageId = incomingMessage.messageId;
-	if (incomingMessageId === undefined) {
-		throw new Error("Original email has no Message-ID");
-	}
 	const messageId = synthesizeMessageId(extractEmailAddress(builder.from));
 	const references =
 		incomingMessage.references === undefined

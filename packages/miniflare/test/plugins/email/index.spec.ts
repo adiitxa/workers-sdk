@@ -1008,10 +1008,10 @@ test("reply: supports EmailReplyMessageBuilder", async ({ expect }) => {
 									},
 									subject: "Builder reply",
 									headers: {
-										"X-Builder": "yes",
-										"In-Reply-To": "<wrong@example.com>",
-										"References": "<wrong@example.com>",
-										"Subject": "Wrong subject",
+									"X-Builder": "yes",
+									"In-Reply-To": "<incoming@example.com>",
+									"References": "<root@example.com> <incoming@example.com>",
+									"Subject": "Wrong subject",
 									},
 									text: "Plain reply",
 									html: "<p>HTML reply</p>",
@@ -1111,6 +1111,98 @@ test("reply: supports EmailReplyMessageBuilder", async ({ expect }) => {
 			? binaryAttachmentContent
 			: new TextDecoder().decode(binaryAttachmentContent)
 	).toBe("hi");
+});
+
+test("reply: rejects mismatched threading headers in EmailReplyMessageBuilder", async ({
+	expect,
+}) => {
+	for (const [headerName, headerValue] of [
+		["In-Reply-To", "<wrong@example.com>"],
+		["References", "<wrong@example.com>"],
+	] as const) {
+		const mf = new Miniflare({
+			unsafeTriggerHandlers: true,
+			workers: [
+				{
+					config: {
+						name: "",
+						compatibilityDate: "2025-03-17",
+						manifest: singleModuleManifest(
+							dedent /* javascript */ `
+									export default {
+										fetch() {},
+										async email(message) {
+											await message.reply({
+												from: {
+													name: 'Reply "Sender" \\\\ Team',
+													email: "reply@example.com",
+												},
+												replyTo: {
+													name: "Support",
+													email: "support@example.com",
+												},
+												subject: "Builder reply",
+												headers: {
+													"X-Builder": "yes",
+													"${headerName}": "${headerValue}",
+													Subject: "Wrong subject",
+												},
+												text: "Plain reply",
+												html: "<p>HTML reply</p>",
+												attachments: [
+													{
+														disposition: "inline",
+														contentId: "greeting",
+														filename: "greeting.png",
+														type: "image/png",
+														content: "aGVsbG8=",
+													},
+													{
+														disposition: "attachment",
+														filename: "bytes.bin",
+														type: "application/octet-stream",
+														content: new Uint8Array([
+															0, 104, 105, 0,
+														]).subarray(1, 3),
+													},
+												],
+											});
+										},
+									};
+								`
+						),
+					},
+				},
+			],
+		});
+
+		useDispose(mf);
+
+		const res = await mf.dispatchFetch(
+			"http://localhost/cdn-cgi/local/email?format=json&from=sender@example.com&to=worker@example.com",
+			{
+				body: dedent`
+						From: Sender <sender@example.com>
+						To: Worker <worker@example.com>
+						Message-ID: <incoming@example.com>
+						In-Reply-To: <root@example.com>
+						References: <root@example.com>
+						MIME-Version: 1.0
+						Content-Type: text/plain
+
+						Incoming body.
+					`,
+				method: "POST",
+			}
+		);
+
+		const result = (await res.json()) as {
+			replies: unknown[];
+		};
+
+		expect(res.status).toBe(500);
+		expect(result.replies).toHaveLength(0);
+	}
 });
 
 test("reply: rejects invalid custom header names", async ({ expect }) => {
